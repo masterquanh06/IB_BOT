@@ -1,0 +1,7 @@
+name = "telegram-funnel-bot"
+main = "src/index.ts"
+compatibility_date = "2025-04-01"
+
+# Non-secret configuration can be added under [vars] before deploying.
+# NEVER put BOT_TOKEN, WEBHOOK_SECRET, or private chat IDs in this file.
+# Use `wrangler secret put <NAME>` for secrets and `.dev.vars` for local dev.
