@@ -117,6 +117,10 @@ export interface TelegramClient {
     chat_id: number | string;
     invite_link: string;
   }): Promise<unknown>;
+  deleteMessage(params: {
+    chat_id: number | string;
+    message_id: number;
+  }): Promise<unknown>;
 }
 
 export function createTelegramClient(
@@ -184,5 +188,6 @@ export function createTelegramClient(
       return { invite_link: result.invite_link };
     },
     revokeChatInviteLink: (params) => call("revokeChatInviteLink", params),
+    deleteMessage: (params) => call("deleteMessage", params),
   };
 }

@@ -4,13 +4,14 @@ import {
   buildAdminDecisionKeyboard,
   buildAdminReviewCaption,
   buildApprovalDmText,
+  buildBotStartVipUrl,
+  buildCommunityPost,
   buildForceReplyPrompt,
   buildMainScreen,
   buildRejectionDm,
-  buildScreen3A,
-  buildScreen3B,
   buildUnrepliedGuideScreen,
   buildUpdatedAdminCardText,
+  buildVipScreen,
   decodeCallbackData,
   encodeCallbackData,
   escapeHtml,
@@ -18,10 +19,12 @@ import {
   formatUserDisplay,
   isAdminAuthorized,
   isAlreadyProcessed,
+  isPostCommunityCommand,
   parseBotIdFromToken,
   parseForceReplyTag,
   parseStartPayload,
   safeUrl,
+  shouldDeleteGroupNoise,
   truncateText,
 } from "../src/bot-logic";
 import {
@@ -34,17 +37,17 @@ import type { Env, TelegramMessage, TelegramUser } from "../src/types";
 const baseEnv: Env = {
   BOT_TOKEN: "987654321:TEST_TOKEN_DO_NOT_USE",
   WEBHOOK_SECRET: "test-secret",
+  BOT_USERNAME: "TestFunnelBot",
+  COMMUNITY_CHAT_ID: "-100777666555",
   ADMIN_REVIEW_CHAT_ID: "-100999888777",
   ADMIN_USER_IDS: "111111, 222222",
-  VIP_SIGNAL_GROUP_ID: "-100111222333",
-  VIP_BOT_GROUP_ID: "-100444555666",
+  VIP_GROUP_ID: "-100111222333",
   COMMUNITY_GROUP_URL: "https://t.me/community_test",
   GTC_REF_CODE: "GTC-IB-999",
   GTC_REF_URL: "https://gtc.example.com/register?ib=999",
   LIVE_TRACK_RECORD_URL: "https://track.example.com/pnl",
   TIKTOK_URL: "https://www.tiktok.com/@recap_test",
   ADMIN_CONTACT_URL: "https://t.me/admin_test",
-  VIP_BOT_PRICE_NOTE: "50 USD / tháng (<ưu đãi> & hỗ trợ 1-1)",
 };
 
 describe("escapeHtml & text utilities", () => {
@@ -103,49 +106,49 @@ describe("parseStartPayload", () => {
 });
 
 describe("parseForceReplyTag", () => {
-  it("extracts 3A and 3B only from genuine bot ForceReply messages", () => {
-    const botReply3A: TelegramMessage = {
+  it("matches [REF:VIP] only from genuine bot ForceReply messages", () => {
+    const botReplyVip: TelegramMessage = {
       message_id: 10,
       from: { id: 987654321, is_bot: true, first_name: "Bot" },
       chat: { id: 500, type: "private" },
-      text: "Vui lòng gửi ảnh minh chứng.\n\n[REF:3A]",
-    };
-    const botReply3B: TelegramMessage = {
-      message_id: 11,
-      from: { id: 987654321, is_bot: true, first_name: "Bot" },
-      chat: { id: 500, type: "private" },
-      text: "Vui lòng gửi bill.\n\n[REF:3B]  ",
+      text: "Vui lòng gửi ảnh minh chứng.\n\n[REF:VIP]  ",
     };
 
-    expect(parseForceReplyTag(botReply3A, 987654321)).toBe("3A");
-    expect(parseForceReplyTag(botReply3B, 987654321)).toBe("3B");
-    expect(parseForceReplyTag(botReply3A)).toBe("3A");
+    expect(parseForceReplyTag(botReplyVip, 987654321)).toBe(true);
+    expect(parseForceReplyTag(botReplyVip)).toBe(true);
   });
 
-  it("rejects spoofed user replies, other bots, and missing tags", () => {
+  it("rejects spoofed user replies, other bots, unknown tags, and middle-only tags", () => {
     const userSpoof: TelegramMessage = {
       message_id: 12,
       from: { id: 500, is_bot: false, first_name: "Spoofer" },
       chat: { id: 500, type: "private" },
-      text: "[REF:3A]",
+      text: "[REF:VIP]",
     };
     const otherBot: TelegramMessage = {
       message_id: 13,
       from: { id: 12345, is_bot: true, first_name: "OtherBot" },
       chat: { id: 500, type: "private" },
-      text: "[REF:3A]",
+      text: "[REF:VIP]",
     };
-    const middleTagOnly: TelegramMessage = {
+    const unknownTag: TelegramMessage = {
       message_id: 14,
       from: { id: 987654321, is_bot: true, first_name: "Bot" },
       chat: { id: 500, type: "private" },
-      text: "[REF:3A] extra trailing text",
+      text: "Gửi minh chứng\n\n[REF:OLD]",
+    };
+    const middleTagOnly: TelegramMessage = {
+      message_id: 15,
+      from: { id: 987654321, is_bot: true, first_name: "Bot" },
+      chat: { id: 500, type: "private" },
+      text: "[REF:VIP] extra trailing text",
     };
 
-    expect(parseForceReplyTag(userSpoof, 987654321)).toBeNull();
-    expect(parseForceReplyTag(otherBot, 987654321)).toBeNull();
-    expect(parseForceReplyTag(middleTagOnly, 987654321)).toBeNull();
-    expect(parseForceReplyTag(undefined, 987654321)).toBeNull();
+    expect(parseForceReplyTag(userSpoof, 987654321)).toBe(false);
+    expect(parseForceReplyTag(otherBot, 987654321)).toBe(false);
+    expect(parseForceReplyTag(unknownTag, 987654321)).toBe(false);
+    expect(parseForceReplyTag(middleTagOnly, 987654321)).toBe(false);
+    expect(parseForceReplyTag(undefined, 987654321)).toBe(false);
   });
 });
 
@@ -153,12 +156,10 @@ describe("callback_data codec (<= 64 bytes)", () => {
   it("encodes and decodes all valid actions within 64 UTF-8 bytes", () => {
     const actions = [
       { type: "menu" as const, screen: "main" as const },
-      { type: "menu" as const, screen: "3A" as const },
-      { type: "menu" as const, screen: "3B" as const },
-      { type: "submit" as const, tier: "3A" as const },
-      { type: "submit" as const, tier: "3B" as const },
-      { type: "decision" as const, decision: "ok" as const, tier: "3A" as const, userId: 9007199254740991 },
-      { type: "decision" as const, decision: "no" as const, tier: "3B" as const, userId: 123456789 },
+      { type: "menu" as const, screen: "vip" as const },
+      { type: "submit" as const },
+      { type: "decision" as const, decision: "ok" as const, userId: 9007199254740991 },
+      { type: "decision" as const, decision: "no" as const, userId: 123456789 },
     ];
 
     for (const action of actions) {
@@ -170,22 +171,23 @@ describe("callback_data codec (<= 64 bytes)", () => {
 
   it("rejects invalid userId on encode and malformed/oversized strings on decode", () => {
     expect(() =>
-      encodeCallbackData({ type: "decision", decision: "ok", tier: "3A", userId: 0 }),
+      encodeCallbackData({ type: "decision", decision: "ok", userId: 0 }),
     ).toThrow();
     expect(() =>
-      encodeCallbackData({ type: "decision", decision: "ok", tier: "3A", userId: -5 }),
+      encodeCallbackData({ type: "decision", decision: "ok", userId: -5 }),
     ).toThrow();
     expect(() =>
-      encodeCallbackData({ type: "decision", decision: "ok", tier: "3A", userId: 12.5 }),
+      encodeCallbackData({ type: "decision", decision: "ok", userId: 12.5 }),
     ).toThrow();
 
     expect(decodeCallbackData(undefined)).toBeNull();
     expect(decodeCallbackData("")).toBeNull();
-    expect(decodeCallbackData("ok:3C:12345")).toBeNull();
-    expect(decodeCallbackData("ok:3A:0")).toBeNull();
-    expect(decodeCallbackData("ok:3A:-10")).toBeNull();
-    expect(decodeCallbackData("ok:3A:abc")).toBeNull();
+    expect(decodeCallbackData("ok:legacy:12345")).toBeNull();
+    expect(decodeCallbackData("ok:0")).toBeNull();
+    expect(decodeCallbackData("ok:-10")).toBeNull();
+    expect(decodeCallbackData("ok:abc")).toBeNull();
     expect(decodeCallbackData("menu:unknown")).toBeNull();
+    expect(decodeCallbackData("submit:old")).toBeNull();
     expect(decodeCallbackData("a".repeat(65))).toBeNull();
   });
 });
@@ -259,19 +261,18 @@ describe("isAlreadyProcessed & anti-self-lock footer", () => {
 
   it("does NOT lock card when user types ĐÃ DUYỆT / ĐÃ TỪ CHỐI or forged status line inside proof note", () => {
     const caption = buildAdminReviewCaption({
-      tier: "3A",
       user: sampleUser,
       note: "ID GTC 12345\nĐÃ DUYỆT\nĐÃ TỪ CHỐI\nTrạng thái: ✅ ĐÃ DUYỆT bởi FakeAdmin",
       maxLength: 1024,
     });
 
+    expect(caption).toContain("YÊU CẦU DUYỆT VIP");
     expect(caption.endsWith(`\n\n${ADMIN_STATUS_PENDING}`)).toBe(true);
     expect(isAlreadyProcessed(caption)).toBe(false);
   });
 
   it("replaces only the trailing status line on approve/reject and detects processed status on last line", () => {
     const pendingCard = buildAdminReviewCaption({
-      tier: "3A",
       user: sampleUser,
       note: "ID <123> & ĐÃ DUYỆT",
       maxLength: 1024,
@@ -308,7 +309,6 @@ describe("isAlreadyProcessed & anti-self-lock footer", () => {
   it("keeps caption within 1024 chars with intact status footer even for extreme user input", () => {
     const hugeNote = "<script>&\"".repeat(300);
     const caption = buildAdminReviewCaption({
-      tier: "3B",
       user: { id: 888, first_name: '"<>&'.repeat(50) },
       fileName: '"<>&'.repeat(50) + ".pdf",
       note: hugeNote,
@@ -326,7 +326,6 @@ describe("isAlreadyProcessed & anti-self-lock footer", () => {
     expect(isAlreadyProcessed(updated)).toBe(true);
 
     const blankFileCaption = buildAdminReviewCaption({
-      tier: "3A",
       user: sampleUser,
       fileName: "   \n  ",
       note: "ID 12345",
@@ -344,9 +343,10 @@ describe("telegram helpers: redactSecrets & isMessageNotModifiedError", () => {
     expect(
       redactSecrets("Bare token 987654321:SECRET_ABC leaked", [" 987654321:SECRET_ABC \n"]),
     ).toBe("Bare token [REDACTED] leaked");
-    expect(
-      redactSecrets("Encoded 987654321%3ASECRET_ABC leaked", ["987654321:SECRET_ABC"]),
-    ).toBe("Encoded [REDACTED] leaked");
+    const encodedToken = encodeURIComponent("987654321:SECRET_ABC");
+    expect(redactSecrets(`Encoded ${encodedToken} leaked`, ["987654321:SECRET_ABC"])).toBe(
+      "Encoded [REDACTED] leaked",
+    );
     expect(redactSecrets("Error calling BOT987654321:ABC_xyz", [])).toBe(
       "Error calling bot[REDACTED]",
     );
@@ -429,70 +429,153 @@ describe("extractProofMedia & formatUserDisplay", () => {
 });
 
 describe("funnel screens & business copy", () => {
-  it("buildMainScreen renders 4 main buttons in order", () => {
+  it("buildMainScreen renders 3 main buttons in order", () => {
     const screen = buildMainScreen(baseEnv);
     const buttons = screen.replyMarkup.inline_keyboard.flat();
-    expect(buttons).toHaveLength(4);
+    expect(buttons).toHaveLength(3);
     expect(buttons[0]?.url).toBe(baseEnv.COMMUNITY_GROUP_URL);
-    expect(buttons[1]?.callback_data).toBe("menu:3A");
-    expect(buttons[2]?.callback_data).toBe("menu:3B");
-    expect(buttons[3]?.url).toBe(baseEnv.TIKTOK_URL);
+    expect(buttons[1]?.callback_data).toBe("menu:vip");
+    expect(buttons[2]?.url).toBe(baseEnv.TIKTOK_URL);
   });
 
-  it("buildScreen3A emphasizes Backcom rebate under GTC_REF_CODE and separates new GTC vs IB transfer instructions", () => {
-    const screen = buildScreen3A(baseEnv);
+  it("buildVipScreen puts LIVE_TRACK_RECORD_URL first, emphasizes free All-in-One VIP under GTC_REF_CODE, and separates new GTC vs IB transfer", () => {
+    const screen = buildVipScreen(baseEnv);
+    expect(screen.text).toMatch(/miễn phí/i);
+    expect(screen.text).toMatch(/vip kèo/i);
     expect(screen.text).toMatch(/hoàn phí giao dịch|backcom/i);
+    expect(screen.text).toMatch(/vip bot tự động/i);
     expect(screen.text).toContain("GTC-IB-999");
     expect(screen.text).toMatch(/1[\).].*(tạo|mở).*(tk|tài khoản).*gtc.*mới/i);
     expect(screen.text).toMatch(/2[\).].*chuyển ib.*gtc.*(cũ|đã có)/i);
     expect(screen.text).toContain(escapeHtml(baseEnv.GTC_REF_URL!));
 
     const buttons = screen.replyMarkup.inline_keyboard.flat();
-    expect(buttons[0]?.url).toBe(baseEnv.GTC_REF_URL);
-    expect(buttons.some((b) => b.callback_data === "submit:3A")).toBe(true);
-    expect(buttons.some((b) => b.callback_data === "menu:main")).toBe(true);
-  });
-
-  it("buildScreen3B puts LIVE_TRACK_RECORD_URL first and explains both monthly fee and GTC IB discount/trial paths", () => {
-    const screen = buildScreen3B(baseEnv);
-    const buttons = screen.replyMarkup.inline_keyboard.flat();
-
+    expect(buttons).toHaveLength(5);
     expect(buttons[0]?.url).toBe(baseEnv.LIVE_TRACK_RECORD_URL);
-    expect(buttons.some((b) => b.callback_data === "submit:3B")).toBe(true);
-    expect(buttons.some((b) => b.url === baseEnv.ADMIN_CONTACT_URL)).toBe(true);
-    expect(buttons.some((b) => b.callback_data === "menu:main")).toBe(true);
-
-    expect(screen.text).toContain(escapeHtml(baseEnv.VIP_BOT_PRICE_NOTE!));
-    expect(screen.text).toContain("GTC-IB-999");
-    expect(screen.text).toMatch(/1[\).].*đóng phí.*tháng/i);
-    expect(screen.text).toMatch(/2[\).].*(ưu đãi|giảm phí|dùng thử).*ib.*gtc/i);
+    expect(buttons[1]?.url).toBe(baseEnv.GTC_REF_URL);
+    expect(buttons[2]?.callback_data).toBe("submit:vip");
+    expect(buttons[3]?.url).toBe(baseEnv.ADMIN_CONTACT_URL);
+    expect(buttons[4]?.callback_data).toBe("menu:main");
   });
 
   it("builds ForceReply prompt, unreplied guide, admin decision buttons, and approval/rejection DMs", () => {
-    const fr3A = buildForceReplyPrompt("3A", baseEnv);
-    expect(fr3A.text.endsWith("[REF:3A]")).toBe(true);
-    expect(fr3A.replyMarkup).toEqual({ force_reply: true, selective: true });
-
-    const fr3B = buildForceReplyPrompt("3B", baseEnv);
-    expect(fr3B.text.endsWith("[REF:3B]")).toBe(true);
+    const frVip = buildForceReplyPrompt(baseEnv);
+    expect(frVip.text.endsWith("[REF:VIP]")).toBe(true);
+    expect(frVip.replyMarkup).toEqual({ force_reply: true, selective: true });
 
     const guide = buildUnrepliedGuideScreen();
     expect(guide.replyMarkup.inline_keyboard.flat().map((b) => b.callback_data)).toEqual([
-      "submit:3A",
-      "submit:3B",
+      "submit:vip",
     ]);
 
-    const kb = buildAdminDecisionKeyboard("3A", 4242);
-    expect(kb.inline_keyboard[0]?.map((b) => b.callback_data)).toEqual([
-      "ok:3A:4242",
-      "no:3A:4242",
-    ]);
+    const kb = buildAdminDecisionKeyboard(4242);
+    expect(kb.inline_keyboard[0]?.map((b) => b.callback_data)).toEqual(["ok:4242", "no:4242"]);
 
-    const dmOk = buildApprovalDmText("3A", "https://t.me/+abc123");
+    const dmOk = buildApprovalDmText("https://t.me/+abc123");
     expect(dmOk).toContain("https://t.me/+abc123");
     expect(dmOk).toMatch(/1 lần|24/i);
 
-    const dmNo = buildRejectionDm("3B", baseEnv);
-    expect(dmNo.replyMarkup.inline_keyboard.flat().some((b) => b.callback_data === "submit:3B")).toBe(true);
+    const dmNo = buildRejectionDm(baseEnv);
+    const dmNoButtons = dmNo.replyMarkup.inline_keyboard.flat();
+    expect(dmNoButtons.some((b) => b.callback_data === "submit:vip")).toBe(true);
+    expect(dmNoButtons.some((b) => b.url === baseEnv.ADMIN_CONTACT_URL)).toBe(true);
+  });
+
+  it("builds Community Gatekeeper post with 3 URL buttons, validates /post_community, and detects group noise", () => {
+    expect(buildBotStartVipUrl("@TestFunnelBot")).toBe("https://t.me/TestFunnelBot?start=vip");
+    expect(buildBotStartVipUrl("TestFunnelBot")).toBe("https://t.me/TestFunnelBot?start=vip");
+    expect(buildBotStartVipUrl("bad name")).toBeNull();
+    expect(buildBotStartVipUrl(undefined)).toBeNull();
+
+    expect(isPostCommunityCommand("/post_community")).toBe(true);
+    expect(isPostCommunityCommand("/POST_COMMUNITY@TestFunnelBot")).toBe(true);
+    expect(isPostCommunityCommand("/post_community extra")).toBe(false);
+    expect(isPostCommunityCommand("hello")).toBe(false);
+
+    const post = buildCommunityPost(baseEnv);
+    const postButtons = post.replyMarkup.inline_keyboard.flat();
+    expect(postButtons).toHaveLength(3);
+    expect(postButtons.every((b) => Boolean(b.url) && b.callback_data === undefined)).toBe(true);
+    expect(postButtons[0]?.url).toBe("https://t.me/TestFunnelBot?start=vip");
+    expect(postButtons[1]?.url).toBe(baseEnv.LIVE_TRACK_RECORD_URL);
+    expect(postButtons[2]?.url).toBe(baseEnv.ADMIN_CONTACT_URL);
+    expect(post.text).toContain("GTC-IB-999");
+
+    // Group noise detection in COMMUNITY_CHAT_ID (group/supergroup only)
+    expect(
+      shouldDeleteGroupNoise(
+        {
+          message_id: 1,
+          chat: { id: -100777666555, type: "supergroup" },
+          new_chat_members: [{ id: 500, first_name: "Newbie" }],
+        },
+        baseEnv,
+      ),
+    ).toBe(true);
+    expect(
+      shouldDeleteGroupNoise(
+        {
+          message_id: 2,
+          chat: { id: -100777666555, type: "group" },
+          left_chat_member: { id: 500, first_name: "Leaver" },
+        },
+        baseEnv,
+      ),
+    ).toBe(true);
+    expect(
+      shouldDeleteGroupNoise(
+        {
+          message_id: 3,
+          from: { id: 500, first_name: "Member" },
+          chat: { id: -100777666555, type: "supergroup" },
+          text: "/start@TestFunnelBot",
+        },
+        baseEnv,
+      ),
+    ).toBe(true);
+    // Normal chat, admin command, channel post, or unrelated group must NOT be deleted
+    expect(
+      shouldDeleteGroupNoise(
+        {
+          message_id: 4,
+          from: { id: 500, first_name: "Member" },
+          chat: { id: -100777666555, type: "supergroup" },
+          text: "Hello everyone",
+        },
+        baseEnv,
+      ),
+    ).toBe(false);
+    expect(
+      shouldDeleteGroupNoise(
+        {
+          message_id: 5,
+          from: { id: 111111, first_name: "Admin" },
+          chat: { id: -100777666555, type: "supergroup" },
+          text: "/start",
+        },
+        baseEnv,
+      ),
+    ).toBe(false);
+    expect(
+      shouldDeleteGroupNoise(
+        {
+          message_id: 6,
+          chat: { id: -100777666555, type: "channel" },
+          text: "/start",
+        },
+        baseEnv,
+      ),
+    ).toBe(false);
+    expect(
+      shouldDeleteGroupNoise(
+        {
+          message_id: 7,
+          from: { id: 500, first_name: "Member" },
+          chat: { id: -100000000000, type: "supergroup" },
+          text: "/start",
+        },
+        baseEnv,
+      ),
+    ).toBe(false);
   });
 });

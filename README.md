@@ -1,6 +1,6 @@
 # Telegram Funnel & IB/VIP Approval Bot (Cloudflare Workers)
 
-Bot Telegram phễu cộng đồng & duyệt vào nhóm VIP tự động (3A: VIP Kèo + Backcom IB GTC, 3B: VIP Bot Tự Động) chạy trực tiếp trên **Cloudflare Workers** — 0 runtime dependencies, 0 database/KV, chi phí $0.
+Bot Telegram phễu cộng đồng & duyệt vào **Nhóm VIP All-in-One miễn phí** (VIP Kèo + Hoàn phí Backcom + VIP Bot Tự Động qua mã IB GTC) chạy trực tiếp trên **Cloudflare Workers** — 0 runtime dependencies, 0 database/KV, chi phí $0.
 
 ## Cấu trúc dự án
 
@@ -17,11 +17,13 @@ Bot Telegram phễu cộng đồng & duyệt vào nhóm VIP tự động (3A: VI
 
 ## 2. Cấp quyền Bot ở các Nhóm Telegram
 
-1. **2 Nhóm VIP** (`VIP_SIGNAL_GROUP_ID` cho gói 3A và `VIP_BOT_GROUP_ID` cho gói 3B):
-   - Thêm bot vào cả 2 nhóm và cấp quyền **Admin -> Invite Users via Link** (bắt buộc để bot tạo link mời 1 lần, hết hạn 24 giờ).
-2. **Nhóm duyệt đơn Admin** (`ADMIN_REVIEW_CHAT_ID`):
-   - Thêm bot vào nhóm duyệt (cấp quyền gửi tin nhắn/ảnh và chỉnh sửa tin nhắn của chính bot).
-3. **Danh sách Admin được duyệt (`ADMIN_USER_IDS`)**:
+1. **Nhóm VIP All-in-One** (`VIP_GROUP_ID`):
+   - Thêm bot vào nhóm VIP và cấp quyền **Admin -> Invite Users via Link** (bắt buộc để bot tạo link mời 1 lần, hết hạn 24 giờ).
+2. **Nhóm / Kênh Cộng Đồng** (`COMMUNITY_CHAT_ID`):
+   - Thêm bot vào nhóm/kênh Cộng Đồng với quyền **Admin -> Post Messages** (nếu là Channel, để chạy `/post_community`) và **Delete Messages** (nếu là Group, để tự dọn tin nhắn rác).
+3. **Nhóm duyệt đơn Admin** (`ADMIN_REVIEW_CHAT_ID`):
+   - Thêm bot vào nhóm duyệt (cấp quyền gửi tin nhắn/ảnh và chỉnh sửa tin nhắn của chính bot). Admin có thể gõ `/post_community` trong nhóm này để đăng bài ghim phễu VIP vào `COMMUNITY_CHAT_ID`.
+4. **Danh sách Admin được duyệt (`ADMIN_USER_IDS`)**:
    - **Bắt buộc cấu hình** dạng các numeric Telegram user ID cách nhau bởi dấu phẩy (ví dụ `111111111,222222222`).
    - Cơ chế **fail-closed 100%**: nếu để trống hoặc sai định dạng, mọi thao tác duyệt/từ chối sẽ bị từ chối.
 
@@ -41,22 +43,22 @@ npm run dev
 ```bash
 npx wrangler secret put BOT_TOKEN
 npx wrangler secret put WEBHOOK_SECRET
+npx wrangler secret put BOT_USERNAME
+npx wrangler secret put COMMUNITY_CHAT_ID
 npx wrangler secret put ADMIN_REVIEW_CHAT_ID
 npx wrangler secret put ADMIN_USER_IDS
-npx wrangler secret put VIP_SIGNAL_GROUP_ID
-npx wrangler secret put VIP_BOT_GROUP_ID
+npx wrangler secret put VIP_GROUP_ID
 npx wrangler secret put COMMUNITY_GROUP_URL
 npx wrangler secret put GTC_REF_CODE
 npx wrangler secret put GTC_REF_URL
 npx wrangler secret put LIVE_TRACK_RECORD_URL
 npx wrangler secret put TIKTOK_URL
 npx wrangler secret put ADMIN_CONTACT_URL
-npx wrangler secret put VIP_BOT_PRICE_NOTE
 
 npm run deploy
 ```
 
-> Lưu ý: Các biến non-secret (URL, `GTC_REF_CODE`, `VIP_BOT_PRICE_NOTE`) cũng có thể khai báo trong mục `[vars]` của `wrangler.toml` thay vì `wrangler secret put`. Tuyệt đối không đưa `BOT_TOKEN`, `WEBHOOK_SECRET` hoặc chat ID nội bộ vào `wrangler.toml`.
+> Lưu ý: Các biến non-secret (URL, `GTC_REF_CODE`) cũng có thể khai báo trong mục `[vars]` của `wrangler.toml` thay vì `wrangler secret put`. Tuyệt đối không đưa `BOT_TOKEN`, `WEBHOOK_SECRET` hoặc chat ID nội bộ vào `wrangler.toml`.
 
 ## 5. Đăng ký Webhook (1 lệnh `curl`)
 

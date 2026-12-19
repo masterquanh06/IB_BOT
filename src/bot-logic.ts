@@ -5,7 +5,6 @@ import type {
   InlineKeyboardMarkup,
   TelegramMessage,
   TelegramUser,
-  Tier,
 } from "./types";
 
 export const ADMIN_STATUS_PENDING = "Trạng thái: ⏳ Chờ duyệt";
@@ -16,9 +15,9 @@ export const MAX_TELEGRAM_CAPTION_LENGTH = 1024;
 export const MAX_TELEGRAM_MESSAGE_LENGTH = 4096;
 
 export type CallbackAction =
-  | { type: "menu"; screen: "main" | "3A" | "3B" }
-  | { type: "submit"; tier: Tier }
-  | { type: "decision"; decision: "ok" | "no"; tier: Tier; userId: number };
+  | { type: "menu"; screen: "main" | "vip" }
+  | { type: "submit" }
+  | { type: "decision"; decision: "ok" | "no"; userId: number };
 
 export interface ScreenMessage {
   text: string;
@@ -34,9 +33,11 @@ export type ProofMedia =
 const UTF8_ENCODER = new TextEncoder();
 const POSITIVE_INT_RE = /^[1-9]\d{0,18}$/;
 const CHAT_ID_RE = /^-?[1-9]\d{0,18}$/;
+const BOT_USERNAME_RE = /^[A-Za-z][A-Za-z0-9_]{2,31}$/;
 const START_COMMAND_RE = /^\/start(?:@[A-Za-z0-9_]+)?(?:\s+([\s\S]*))?$/i;
-const FORCE_REPLY_TAG_RE = /\[REF:(3A|3B)\]$/;
-const DECISION_CALLBACK_RE = /^(ok|no):(3A|3B):([1-9]\d{0,18})$/;
+const POST_COMMUNITY_COMMAND_RE = /^\/post_community(?:@[A-Za-z0-9_]+)?$/i;
+const FORCE_REPLY_TAG_RE = /\[REF:VIP\]$/;
+const DECISION_CALLBACK_RE = /^(ok|no):([1-9]\d{0,18})$/;
 const URL_FORBIDDEN_CHARS_RE = /[\s\x00-\x1f\x7f]/;
 
 export function escapeHtml(input: string): string {
@@ -122,18 +123,33 @@ export function parseStartPayload(
   return { matched: true, payload: (match[1] ?? "").trim() };
 }
 
+export function isPostCommunityCommand(text: string | undefined): boolean {
+  if (!text) return false;
+  return POST_COMMUNITY_COMMAND_RE.test(text.trim());
+}
+
+export function isValidChatId(raw: string | undefined): boolean {
+  if (!raw) return false;
+  return CHAT_ID_RE.test(raw.trim());
+}
+
+export function buildBotStartVipUrl(botUsername: string | undefined): string | null {
+  if (!botUsername) return null;
+  const clean = botUsername.trim().replace(/^@+/, "");
+  if (!BOT_USERNAME_RE.test(clean)) return null;
+  return safeUrl(`https://t.me/${clean}?start=vip`);
+}
+
 export function parseForceReplyTag(
   replyTo: TelegramMessage | undefined,
   expectedBotId?: number,
-): Tier | null {
-  if (!replyTo) return null;
-  if (replyTo.from?.is_bot !== true) return null;
-  if (expectedBotId !== undefined && replyTo.from.id !== expectedBotId) return null;
+): boolean {
+  if (!replyTo) return false;
+  if (replyTo.from?.is_bot !== true) return false;
+  if (expectedBotId !== undefined && replyTo.from.id !== expectedBotId) return false;
 
   const content = (replyTo.text ?? replyTo.caption ?? "").trimEnd();
-  const match = FORCE_REPLY_TAG_RE.exec(content);
-  if (!match) return null;
-  return match[1] as Tier;
+  return FORCE_REPLY_TAG_RE.test(content);
 }
 
 export function encodeCallbackData(action: CallbackAction): string {
@@ -141,12 +157,12 @@ export function encodeCallbackData(action: CallbackAction): string {
   if (action.type === "menu") {
     encoded = `menu:${action.screen}`;
   } else if (action.type === "submit") {
-    encoded = `submit:${action.tier}`;
+    encoded = "submit:vip";
   } else {
     if (!Number.isSafeInteger(action.userId) || action.userId <= 0) {
       throw new Error("Invalid userId for callback_data");
     }
-    encoded = `${action.decision}:${action.tier}:${action.userId}`;
+    encoded = `${action.decision}:${action.userId}`;
   }
 
   if (UTF8_ENCODER.encode(encoded).byteLength > MAX_TELEGRAM_CALLBACK_BYTES) {
@@ -162,21 +178,17 @@ export function decodeCallbackData(raw: string | undefined): CallbackAction | nu
   switch (raw) {
     case "menu:main":
       return { type: "menu", screen: "main" };
-    case "menu:3A":
-      return { type: "menu", screen: "3A" };
-    case "menu:3B":
-      return { type: "menu", screen: "3B" };
-    case "submit:3A":
-      return { type: "submit", tier: "3A" };
-    case "submit:3B":
-      return { type: "submit", tier: "3B" };
+    case "menu:vip":
+      return { type: "menu", screen: "vip" };
+    case "submit:vip":
+      return { type: "submit" };
     default:
       break;
   }
 
   const match = DECISION_CALLBACK_RE.exec(raw);
   if (!match) return null;
-  const userIdStr = match[3];
+  const userIdStr = match[2];
   const userId = Number(userIdStr);
   if (!Number.isSafeInteger(userId) || userId <= 0 || String(userId) !== userIdStr) {
     return null;
@@ -185,20 +197,14 @@ export function decodeCallbackData(raw: string | undefined): CallbackAction | nu
   return {
     type: "decision",
     decision: match[1] as "ok" | "no",
-    tier: match[2] as Tier,
     userId,
   };
 }
 
-export function isAdminAuthorized(
-  chatId: number | string | undefined,
+export function isAdminUserId(
   fromUserId: number | undefined,
-  env: Pick<Env, "ADMIN_REVIEW_CHAT_ID" | "ADMIN_USER_IDS">,
+  env: Pick<Env, "ADMIN_USER_IDS">,
 ): boolean {
-  const expectedChatId = env.ADMIN_REVIEW_CHAT_ID?.trim();
-  if (!expectedChatId || !CHAT_ID_RE.test(expectedChatId) || chatId === undefined) return false;
-  if (String(chatId).trim() !== expectedChatId) return false;
-
   if (typeof fromUserId !== "number" || !Number.isSafeInteger(fromUserId) || fromUserId <= 0) {
     return false;
   }
@@ -220,6 +226,42 @@ export function isAdminAuthorized(
 
   if (allowedIds.size === 0) return false;
   return allowedIds.has(String(fromUserId));
+}
+
+export function isAdminAuthorized(
+  chatId: number | string | undefined,
+  fromUserId: number | undefined,
+  env: Pick<Env, "ADMIN_REVIEW_CHAT_ID" | "ADMIN_USER_IDS">,
+): boolean {
+  const expectedChatId = env.ADMIN_REVIEW_CHAT_ID?.trim();
+  if (!expectedChatId || !CHAT_ID_RE.test(expectedChatId) || chatId === undefined) return false;
+  if (String(chatId).trim() !== expectedChatId) return false;
+
+  return isAdminUserId(fromUserId, env);
+}
+
+export function shouldDeleteGroupNoise(
+  msg: TelegramMessage,
+  env: Pick<Env, "COMMUNITY_CHAT_ID" | "ADMIN_REVIEW_CHAT_ID" | "VIP_GROUP_ID" | "ADMIN_USER_IDS">,
+): boolean {
+  if (!msg.chat || (msg.chat.type !== "group" && msg.chat.type !== "supergroup")) return false;
+
+  const communityChatId = env.COMMUNITY_CHAT_ID?.trim();
+  if (!communityChatId || !CHAT_ID_RE.test(communityChatId)) return false;
+
+  const msgChatId = String(msg.chat.id);
+  if (msgChatId !== communityChatId) return false;
+  if (msgChatId === env.ADMIN_REVIEW_CHAT_ID?.trim() || msgChatId === env.VIP_GROUP_ID?.trim()) {
+    return false;
+  }
+
+  const isServiceNoise =
+    (Array.isArray(msg.new_chat_members) && msg.new_chat_members.length > 0) ||
+    msg.left_chat_member !== undefined;
+  if (isServiceNoise) return true;
+
+  const isCommand = Boolean(msg.text && msg.text.trim().startsWith("/"));
+  return isCommand && !isAdminUserId(msg.from?.id, env);
 }
 
 export function isAlreadyProcessed(textOrCaption: string | undefined): boolean {
@@ -297,21 +339,14 @@ export function buildMainScreen(env: Env): ScreenMessage {
 
   rows.push([
     {
-      text: "🎯 Nhóm VIP Kèo + Backcom (Miễn phí qua IB GTC)",
-      callback_data: encodeCallbackData({ type: "menu", screen: "3A" }),
-    },
-  ]);
-
-  rows.push([
-    {
-      text: "🤖 Nhóm VIP Bot Tự Động (Xem Track Record & Ưu đãi)",
-      callback_data: encodeCallbackData({ type: "menu", screen: "3B" }),
+      text: "🎯 Vào Nhóm VIP Miễn Phí (Kèo + Backcom + Bot Tự Động)",
+      callback_data: encodeCallbackData({ type: "menu", screen: "vip" }),
     },
   ]);
 
   const tiktokUrl = safeUrl(env.TIKTOK_URL);
   if (tiktokUrl) {
-    rows.push([{ text: "🎬 TikTok Recap Kèo & Hướng Dẫn", url: tiktokUrl }]);
+    rows.push([{ text: "🎬 Kênh TikTok Recap & Hướng Dẫn", url: tiktokUrl }]);
   }
 
   const text = [
@@ -323,72 +358,41 @@ export function buildMainScreen(env: Env): ScreenMessage {
   return { text, replyMarkup: { inline_keyboard: rows } };
 }
 
-export function buildScreen3A(env: Env): ScreenMessage {
+export function buildVipScreen(env: Env): ScreenMessage {
   const refCode = escapeHtml(env.GTC_REF_CODE?.trim() || "(liên hệ Admin)");
   const refUrl = safeUrl(env.GTC_REF_URL);
+  const trackUrl = safeUrl(env.LIVE_TRACK_RECORD_URL);
+  const contactUrl = safeUrl(env.ADMIN_CONTACT_URL);
 
   const step1Line = refUrl
     ? `1) <b>Tạo TK GTC mới:</b> Đăng ký qua link gắn sẵn mã IB: ${escapeHtml(refUrl)}`
     : `1) <b>Tạo TK GTC mới:</b> Mở tài khoản mới và điền mã IB <code>${refCode}</code>.`;
 
   const text = [
-    "🎯 <b>GÓI 3A — NHÓM VIP KÈO + HOÀN PHÍ GIAO DỊCH (BACKCOM)</b>",
+    "🎯 <b>NHÓM VIP ALL-IN-ONE — MIỄN PHÍ 100% QUA IB GTC</b>",
     "",
-    `✅ <b>Quyền lợi:</b> Vào nhóm VIP Kèo <b>miễn phí</b> + nhận <b>hoàn phí giao dịch (Backcom)</b> tự động dưới mã IB GTC: <code>${refCode}</code>.`,
+    `✅ <b>Quyền lợi trọn gói (Miễn phí hoàn toàn):</b> Vào <b>VIP Kèo</b> + nhận <b>hoàn phí giao dịch (Backcom)</b> + sử dụng <b>VIP Bot Tự Động</b>, chỉ cần gắn tài khoản dưới mã IB GTC: <code>${refCode}</code>.`,
     "",
-    "📌 <b>Hướng dẫn tham gia (chọn 1 trong 2):</b>",
+    "📊 Xem lịch sử PnL thực tế ở nút <b>Xem Live Track Record</b> ngay bên dưới.",
+    "",
+    "📌 <b>Hướng dẫn thao tác GTC (chọn 1 trong 2):</b>",
     step1Line,
     `2) <b>Chuyển IB cho TK GTC cũ:</b> Nếu đã có tài khoản GTC, gửi yêu cầu chuyển IB trên cổng khách hàng/hỗ trợ GTC về mã IB <code>${refCode}</code>.`,
     "",
-    "👇 Sau khi hoàn tất, bấm nút gửi ảnh minh chứng kèm ID tài khoản GTC để Admin duyệt vào nhóm VIP:",
-  ].join("\n");
-
-  const rows: InlineKeyboardButton[][] = [];
-  if (refUrl) {
-    rows.push([{ text: "📝 Tạo TK GTC mới (Mã IB)", url: refUrl }]);
-  }
-  rows.push([
-    {
-      text: "📤 Gửi ảnh minh chứng xét duyệt 3A",
-      callback_data: encodeCallbackData({ type: "submit", tier: "3A" }),
-    },
-  ]);
-  rows.push([
-    {
-      text: "⬅️ Quay lại",
-      callback_data: encodeCallbackData({ type: "menu", screen: "main" }),
-    },
-  ]);
-
-  return { text, replyMarkup: { inline_keyboard: rows } };
-}
-
-export function buildScreen3B(env: Env): ScreenMessage {
-  const priceNote = escapeHtml(env.VIP_BOT_PRICE_NOTE?.trim() || "Liên hệ Admin để xem biểu phí mới nhất");
-  const refCode = escapeHtml(env.GTC_REF_CODE?.trim() || "(liên hệ Admin)");
-  const trackUrl = safeUrl(env.LIVE_TRACK_RECORD_URL);
-  const contactUrl = safeUrl(env.ADMIN_CONTACT_URL);
-
-  const text = [
-    "🤖 <b>GÓI 3B — NHÓM VIP BOT TỰ ĐỘNG</b>",
-    "",
-    "📊 Xem lịch sử PnL thực tế ở nút <b>Live Track Record</b> ngay bên dưới trước khi đăng ký.",
-    "",
-    "📌 <b>2 hướng tham gia Nhóm VIP Bot:</b>",
-    `1) <b>Đóng phí theo tháng:</b> ${priceNote}`,
-    `2) <b>Ưu đãi giảm phí / dùng thử:</b> Khi gắn IB GTC dưới mã <code>${refCode}</code> (kết hợp từ gói 3A sang 3B).`,
-    "",
-    "👇 Chọn gửi minh chứng thanh toán / IB hoặc nhắn trực tiếp Admin để được hỗ trợ:",
+    "👇 Sau khi hoàn tất, bấm nút gửi ảnh minh chứng kèm ID tài khoản GTC để Admin duyệt vào Nhóm VIP:",
   ].join("\n");
 
   const rows: InlineKeyboardButton[][] = [];
   if (trackUrl) {
-    rows.push([{ text: "📊 Xem Live Track Record (Lịch PnL thật)", url: trackUrl }]);
+    rows.push([{ text: "📊 Xem Live Track Record", url: trackUrl }]);
+  }
+  if (refUrl) {
+    rows.push([{ text: "📝 Tạo TK GTC mới", url: refUrl }]);
   }
   rows.push([
     {
-      text: "📤 Gửi minh chứng thanh toán / IB 3B",
-      callback_data: encodeCallbackData({ type: "submit", tier: "3B" }),
+      text: "📤 Gửi ảnh minh chứng duyệt VIP",
+      callback_data: encodeCallbackData({ type: "submit" }),
     },
   ]);
   if (contactUrl) {
@@ -396,7 +400,7 @@ export function buildScreen3B(env: Env): ScreenMessage {
   }
   rows.push([
     {
-      text: "⬅️ Quay lại",
+      text: "⬅️ Quay lại menu",
       callback_data: encodeCallbackData({ type: "menu", screen: "main" }),
     },
   ]);
@@ -405,36 +409,25 @@ export function buildScreen3B(env: Env): ScreenMessage {
 }
 
 export function buildForceReplyPrompt(
-  tier: Tier,
   env: Env,
 ): { text: string; replyMarkup: ForceReplyMarkup } {
   const refCode = escapeHtml(env.GTC_REF_CODE?.trim() || "(mã IB GTC)");
-  const detail =
-    tier === "3A"
-      ? `Vui lòng <b>trả lời (Reply) trực tiếp tin nhắn này</b> bằng ảnh chụp màn hình tài khoản GTC + ID tài khoản dưới mã IB <code>${refCode}</code>.`
-      : `Vui lòng <b>trả lời (Reply) trực tiếp tin nhắn này</b> bằng ảnh chụp bill chuyển khoản hoặc minh chứng gắn IB GTC (<code>${refCode}</code>) kèm ghi chú.`;
 
   return {
-    text: `📤 <b>NỘP MINH CHỨNG XÉT DUYỆT GÓI ${tier}</b>\n\n${detail}\n\n[REF:${tier}]`,
+    text: `📤 <b>NỘP MINH CHỨNG XÉT DUYỆT VIP</b>\n\nVui lòng <b>trả lời (Reply) trực tiếp tin nhắn này</b> bằng ảnh chụp màn hình tài khoản GTC + ID tài khoản dưới mã IB <code>${refCode}</code>.\n\n[REF:VIP]`,
     replyMarkup: { force_reply: true, selective: true },
   };
 }
 
 export function buildUnrepliedGuideScreen(): ScreenMessage {
   return {
-    text: "ℹ️ Để gửi minh chứng xét duyệt đúng gói, vui lòng bấm nút gói bên dưới rồi <b>trả lời (Reply)</b> trực tiếp tin nhắn hướng dẫn của bot:",
+    text: "ℹ️ Để gửi minh chứng xét duyệt VIP, vui lòng bấm nút bên dưới rồi <b>trả lời (Reply)</b> trực tiếp tin nhắn hướng dẫn của bot:",
     replyMarkup: {
       inline_keyboard: [
         [
           {
-            text: "📤 Nộp minh chứng 3A (VIP Kèo + Backcom)",
-            callback_data: encodeCallbackData({ type: "submit", tier: "3A" }),
-          },
-        ],
-        [
-          {
-            text: "📤 Nộp minh chứng 3B (VIP Bot Tự Động)",
-            callback_data: encodeCallbackData({ type: "submit", tier: "3B" }),
+            text: "📤 Gửi ảnh minh chứng duyệt VIP",
+            callback_data: encodeCallbackData({ type: "submit" }),
           },
         ],
       ],
@@ -443,13 +436,12 @@ export function buildUnrepliedGuideScreen(): ScreenMessage {
 }
 
 export function buildAdminReviewCaption(params: {
-  tier: Tier;
   user: TelegramUser;
   note: string;
   fileName?: string;
   maxLength: number;
 }): string {
-  const { tier, user, note, fileName, maxLength } = params;
+  const { user, note, fileName, maxLength } = params;
 
   const fullNameRaw =
     sanitizeSingleLine([user.first_name, user.last_name].filter(Boolean).join(" ")) || "Người dùng";
@@ -459,7 +451,7 @@ export function buildAdminReviewCaption(params: {
     : "(chưa đặt username)";
 
   const headerLines = [
-    `📥 <b>YÊU CẦU DUYỆT GÓI ${tier}</b>`,
+    "📥 <b>YÊU CẦU DUYỆT VIP</b>",
     `👤 <b>Khách:</b> ${fitEscapedText(fullNameRaw, 120)}`,
     `🔖 <b>Username:</b> ${usernameDisplay}`,
     `🆔 <b>User ID:</b> <code>${user.id}</code>`,
@@ -492,17 +484,17 @@ export function buildAdminReviewCaption(params: {
   return `${header}${notePrefix}${safeNote}${footer}`;
 }
 
-export function buildAdminDecisionKeyboard(tier: Tier, userId: number): InlineKeyboardMarkup {
+export function buildAdminDecisionKeyboard(userId: number): InlineKeyboardMarkup {
   return {
     inline_keyboard: [
       [
         {
           text: "✅ Duyệt",
-          callback_data: encodeCallbackData({ type: "decision", decision: "ok", tier, userId }),
+          callback_data: encodeCallbackData({ type: "decision", decision: "ok", userId }),
         },
         {
           text: "❌ Từ chối",
-          callback_data: encodeCallbackData({ type: "decision", decision: "no", tier, userId }),
+          callback_data: encodeCallbackData({ type: "decision", decision: "no", userId }),
         },
       ],
     ],
@@ -542,25 +534,24 @@ export function buildUpdatedAdminCardText(
   return `${safeBody}\n\n${statusLine}`;
 }
 
-export function buildApprovalDmText(tier: Tier, inviteLink: string): string {
-  const tierLabel = tier === "3A" ? "Nhóm VIP Kèo + Backcom (3A)" : "Nhóm VIP Bot Tự Động (3B)";
+export function buildApprovalDmText(inviteLink: string): string {
   const safeLink = escapeHtml(inviteLink);
   return [
-    `🎉 <b>Chúc mừng! Yêu cầu ${tierLabel} của bạn đã được duyệt.</b>`,
+    "🎉 <b>Chúc mừng! Yêu cầu vào Nhóm VIP (Kèo + Backcom + Bot Tự Động) của bạn đã được duyệt.</b>",
     "",
-    `🔗 <b>Link vào nhóm (dùng 1 lần, hết hạn sau 24 giờ):</b>`,
+    "🔗 <b>Link vào nhóm (dùng 1 lần, hết hạn sau 24 giờ):</b>",
     safeLink,
     "",
     "⚠️ Vui lòng bấm tham gia ngay và không chia sẻ link cho người khác.",
   ].join("\n");
 }
 
-export function buildRejectionDm(tier: Tier, env: Env): ScreenMessage {
+export function buildRejectionDm(env: Env): ScreenMessage {
   const rows: InlineKeyboardButton[][] = [
     [
       {
-        text: `📤 Gửi lại minh chứng gói ${tier}`,
-        callback_data: encodeCallbackData({ type: "submit", tier }),
+        text: "📤 Gửi lại minh chứng duyệt VIP",
+        callback_data: encodeCallbackData({ type: "submit" }),
       },
     ],
   ];
@@ -571,10 +562,38 @@ export function buildRejectionDm(tier: Tier, env: Env): ScreenMessage {
   }
 
   const text = [
-    `❌ <b>Minh chứng gói ${tier} của bạn chưa đạt yêu cầu xét duyệt.</b>`,
+    "❌ <b>Minh chứng xét duyệt VIP của bạn chưa đạt yêu cầu.</b>",
     "",
-    "Vui lòng kiểm tra lại ảnh chụp / mã IB GTC / thông tin thanh toán và bấm nút bên dưới để gửi lại minh chứng rõ nét hơn.",
+    "Vui lòng kiểm tra lại ảnh chụp tài khoản / mã IB GTC và bấm nút bên dưới để gửi lại minh chứng rõ nét hơn.",
   ].join("\n");
+
+  return { text, replyMarkup: { inline_keyboard: rows } };
+}
+
+export function buildCommunityPost(env: Env): ScreenMessage {
+  const refCode = escapeHtml(env.GTC_REF_CODE?.trim() || "(liên hệ Admin)");
+  const vipStartUrl = buildBotStartVipUrl(env.BOT_USERNAME);
+  const trackUrl = safeUrl(env.LIVE_TRACK_RECORD_URL);
+  const contactUrl = safeUrl(env.ADMIN_CONTACT_URL);
+
+  const text = [
+    "🚀 <b>CHÀO MỪNG ĐẾN VỚI CỘNG ĐỒNG TRADING!</b>",
+    "",
+    `🎯 Nhận trọn bộ <b>Nhóm VIP Miễn Phí 100%</b> (<b>VIP Kèo + Hoàn phí Backcom + VIP Bot Tự Động</b>) khi gắn tài khoản dưới mã IB GTC: <code>${refCode}</code>.`,
+    "",
+    "👇 Bấm nút bên dưới để mở Bot hướng dẫn xét duyệt tự động, xem Live Track Record hoặc nhắn trực tiếp Admin:",
+  ].join("\n");
+
+  const rows: InlineKeyboardButton[][] = [];
+  if (vipStartUrl) {
+    rows.push([{ text: "🎯 Vào Nhóm VIP Miễn Phí (Kèo + Backcom + Bot)", url: vipStartUrl }]);
+  }
+  if (trackUrl) {
+    rows.push([{ text: "📊 Xem Live Track Record", url: trackUrl }]);
+  }
+  if (contactUrl) {
+    rows.push([{ text: "💬 Liên hệ Admin hỗ trợ", url: contactUrl }]);
+  }
 
   return { text, replyMarkup: { inline_keyboard: rows } };
 }

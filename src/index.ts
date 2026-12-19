@@ -4,13 +4,14 @@ import {
   buildAdminDecisionKeyboard,
   buildAdminReviewCaption,
   buildApprovalDmText,
+  buildBotStartVipUrl,
+  buildCommunityPost,
   buildForceReplyPrompt,
   buildMainScreen,
   buildRejectionDm,
-  buildScreen3A,
-  buildScreen3B,
   buildUnrepliedGuideScreen,
   buildUpdatedAdminCardText,
+  buildVipScreen,
   decodeCallbackData,
   encodeCallbackData,
   escapeHtml,
@@ -18,9 +19,12 @@ import {
   formatUserDisplay,
   isAdminAuthorized,
   isAlreadyProcessed,
+  isPostCommunityCommand,
+  isValidChatId,
   parseBotIdFromToken,
   parseForceReplyTag,
   parseStartPayload,
+  shouldDeleteGroupNoise,
 } from "./bot-logic";
 import {
   TelegramApiError,
@@ -34,7 +38,6 @@ import type {
   TelegramCallbackQuery,
   TelegramMessage,
   TelegramUpdate,
-  Tier,
 } from "./types";
 
 const UTF8_ENCODER = new TextEncoder();
@@ -66,46 +69,129 @@ export async function verifyWebhookSecret(
   return diff === 0;
 }
 
-async function handlePrivateMessage(
+async function handlePostCommunityCommand(
+  msg: TelegramMessage,
+  env: Env,
+  tg: TelegramClient,
+  logSafe: (context: string, err?: unknown) => void,
+): Promise<void> {
+  if (!isAdminAuthorized(msg.chat.id, msg.from?.id, env)) {
+    await tg.sendMessage({
+      chat_id: msg.chat.id,
+      text: "⛔ Bạn không có quyền sử dụng lệnh /post_community.",
+    });
+    return;
+  }
+
+  const communityChatId = env.COMMUNITY_CHAT_ID?.trim();
+  if (!communityChatId || !isValidChatId(communityChatId)) {
+    await tg.sendMessage({
+      chat_id: msg.chat.id,
+      text: "⚠️ Chưa cấu hình COMMUNITY_CHAT_ID hợp lệ.",
+    });
+    return;
+  }
+
+  if (!buildBotStartVipUrl(env.BOT_USERNAME)) {
+    await tg.sendMessage({
+      chat_id: msg.chat.id,
+      text: "⚠️ Chưa cấu hình BOT_USERNAME hợp lệ nên không thể tạo nút link bot.",
+    });
+    return;
+  }
+
+  const post = buildCommunityPost(env);
+  try {
+    await tg.sendMessage({
+      chat_id: communityChatId,
+      text: post.text,
+      parse_mode: "HTML",
+      reply_markup: post.replyMarkup,
+      link_preview_options: { is_disabled: true },
+    });
+  } catch (err) {
+    logSafe("Failed to post community gatekeeper message", err);
+    const reason = err instanceof TelegramApiError ? err.description : "Lỗi gửi tin nhắn";
+    await tg.sendMessage({
+      chat_id: msg.chat.id,
+      text: `⚠️ Không đăng được bài vào Cộng Đồng (<code>${escapeHtml(communityChatId)}</code>). Hãy kiểm tra bot đã là Admin có quyền đăng bài chưa.\nChi tiết: <code>${escapeHtml(reason)}</code>`,
+      parse_mode: "HTML",
+    });
+    return;
+  }
+
+  await tg.sendMessage({
+    chat_id: msg.chat.id,
+    text: "✅ Đã đăng bài phễu VIP (nút URL) vào Cộng Đồng thành công! Bạn có thể ghim bài viết đó lên đầu.",
+  });
+}
+
+async function handleIncomingMessage(
   msg: TelegramMessage,
   env: Env,
   tg: TelegramClient,
   botId: number | undefined,
   logSafe: (context: string, err?: unknown) => void,
 ): Promise<void> {
-  if (!msg.chat || msg.chat.type !== "private") return;
-  if (msg.from?.is_bot === true) return;
+  if (!msg.chat) return;
 
-  if (parseStartPayload(msg.text).matched) {
-    const main = buildMainScreen(env);
+  if (msg.chat.type === "private") {
+    if (msg.from?.is_bot === true) return;
+
+    const start = parseStartPayload(msg.text);
+    if (start.matched) {
+      const screen =
+        start.payload.toLowerCase() === "vip" ? buildVipScreen(env) : buildMainScreen(env);
+      await tg.sendMessage({
+        chat_id: msg.chat.id,
+        text: screen.text,
+        parse_mode: "HTML",
+        reply_markup: screen.replyMarkup,
+        link_preview_options: { is_disabled: true },
+      });
+      return;
+    }
+
+    if (parseForceReplyTag(msg.reply_to_message, botId)) {
+      await handleProofSubmission(msg, env, tg, logSafe);
+      return;
+    }
+
+    const guide = buildUnrepliedGuideScreen();
     await tg.sendMessage({
       chat_id: msg.chat.id,
-      text: main.text,
+      text: guide.text,
       parse_mode: "HTML",
-      reply_markup: main.replyMarkup,
-      link_preview_options: { is_disabled: true },
+      reply_markup: guide.replyMarkup,
     });
     return;
   }
 
-  const tier = parseForceReplyTag(msg.reply_to_message, botId);
-  if (tier) {
-    await handleProofSubmission(msg, tier, env, tg, logSafe);
+  const adminChatId = env.ADMIN_REVIEW_CHAT_ID?.trim();
+  if (
+    msg.from?.is_bot !== true &&
+    isPostCommunityCommand(msg.text) &&
+    adminChatId &&
+    String(msg.chat.id) === adminChatId
+  ) {
+    await handlePostCommunityCommand(msg, env, tg, logSafe);
     return;
   }
 
-  const guide = buildUnrepliedGuideScreen();
-  await tg.sendMessage({
-    chat_id: msg.chat.id,
-    text: guide.text,
-    parse_mode: "HTML",
-    reply_markup: guide.replyMarkup,
-  });
+  if (msg.from?.id !== botId && shouldDeleteGroupNoise(msg, env)) {
+    try {
+      await tg.deleteMessage({
+        chat_id: msg.chat.id,
+        message_id: msg.message_id,
+      });
+    } catch (err) {
+      logSafe("Best-effort deleteMessage for group noise failed", err);
+    }
+  }
 }
 
 async function handleProofSubmission(
   msg: TelegramMessage,
-  tier: Tier,
   env: Env,
   tg: TelegramClient,
   logSafe: (context: string, err?: unknown) => void,
@@ -114,14 +200,14 @@ async function handleProofSubmission(
   if (media.kind === "unsupported") {
     await tg.sendMessage({
       chat_id: msg.chat.id,
-      text: `⚠️ Định dạng này chưa được hỗ trợ để xét duyệt gói <b>${tier}</b>. Vui lòng bấm nút bên dưới rồi trả lời bằng <b>ảnh chụp màn hình, tệp tin hoặc tin nhắn văn bản</b>.`,
+      text: "⚠️ Định dạng này chưa được hỗ trợ để xét duyệt VIP. Vui lòng bấm nút bên dưới rồi trả lời bằng <b>ảnh chụp màn hình, tệp tin hoặc tin nhắn văn bản</b>.",
       parse_mode: "HTML",
       reply_markup: {
         inline_keyboard: [
           [
             {
-              text: `📤 Gửi lại minh chứng gói ${tier}`,
-              callback_data: encodeCallbackData({ type: "submit", tier }),
+              text: "📤 Gửi lại minh chứng duyệt VIP",
+              callback_data: encodeCallbackData({ type: "submit" }),
             },
           ],
         ],
@@ -141,12 +227,11 @@ async function handleProofSubmission(
   }
 
   const user = msg.from ?? { id: msg.chat.id, first_name: "Người dùng" };
-  const decisionKeyboard = buildAdminDecisionKeyboard(tier, user.id);
+  const decisionKeyboard = buildAdminDecisionKeyboard(user.id);
 
   try {
     if (media.kind === "photo") {
       const caption = buildAdminReviewCaption({
-        tier,
         user,
         note: media.userNote,
         maxLength: MAX_TELEGRAM_CAPTION_LENGTH,
@@ -160,7 +245,6 @@ async function handleProofSubmission(
       });
     } else if (media.kind === "document") {
       const caption = buildAdminReviewCaption({
-        tier,
         user,
         note: media.userNote,
         fileName: media.fileName,
@@ -175,7 +259,6 @@ async function handleProofSubmission(
       });
     } else {
       const text = buildAdminReviewCaption({
-        tier,
         user,
         note: media.userNote,
         maxLength: MAX_TELEGRAM_MESSAGE_LENGTH,
@@ -202,7 +285,7 @@ async function handleProofSubmission(
 
   await tg.sendMessage({
     chat_id: msg.chat.id,
-    text: `✅ Đã tiếp nhận minh chứng gói <b>${tier}</b> của bạn! Admin sẽ kiểm tra và gửi link vào nhóm VIP ngay tại đây sau khi duyệt.`,
+    text: "✅ Đã tiếp nhận minh chứng xét duyệt VIP của bạn! Admin sẽ kiểm tra và gửi link vào Nhóm VIP ngay tại đây sau khi duyệt.",
     parse_mode: "HTML",
   });
 }
@@ -227,12 +310,7 @@ async function handleCallbackQuery(
   if (action.type === "menu") {
     if (cb.message?.chat?.type !== "private") return;
 
-    const screen =
-      action.screen === "main"
-        ? buildMainScreen(env)
-        : action.screen === "3A"
-          ? buildScreen3A(env)
-          : buildScreen3B(env);
+    const screen = action.screen === "main" ? buildMainScreen(env) : buildVipScreen(env);
 
     try {
       await tg.editMessageText({
@@ -263,7 +341,7 @@ async function handleCallbackQuery(
   if (action.type === "submit") {
     if (cb.message?.chat?.type !== "private") return;
 
-    const prompt = buildForceReplyPrompt(action.tier, env);
+    const prompt = buildForceReplyPrompt(env);
     await tg.sendMessage({
       chat_id: cb.message.chat.id,
       text: prompt.text,
@@ -274,13 +352,12 @@ async function handleCallbackQuery(
     return;
   }
 
-  await handleAdminDecision(cb, action.decision, action.tier, action.userId, env, tg, now, logSafe);
+  await handleAdminDecision(cb, action.decision, action.userId, env, tg, now, logSafe);
 }
 
 async function handleAdminDecision(
   cb: TelegramCallbackQuery,
   decision: "ok" | "no",
-  tier: Tier,
   targetUserId: number,
   env: Env,
   tg: TelegramClient,
@@ -364,11 +441,11 @@ async function handleAdminDecision(
   };
 
   if (decision === "ok") {
-    const vipGroupId = (tier === "3A" ? env.VIP_SIGNAL_GROUP_ID : env.VIP_BOT_GROUP_ID)?.trim();
+    const vipGroupId = env.VIP_GROUP_ID?.trim();
     if (!vipGroupId) {
       await tg.answerCallbackQuery({
         callback_query_id: cb.id,
-        text: `⚠️ Chưa cấu hình chat ID nhóm VIP gói ${tier}.`,
+        text: "⚠️ Chưa cấu hình chat ID nhóm VIP (VIP_GROUP_ID).",
         show_alert: true,
       });
       return;
@@ -393,7 +470,7 @@ async function handleAdminDecision(
       try {
         await tg.sendMessage({
           chat_id: reviewChatId,
-          text: `⚠️ <b>Không tạo được link mời VIP ${tier}</b> cho user <code>${targetUserId}</code>.\nVui lòng kiểm tra bot đã là Admin có quyền <b>Invite Users</b> ở nhóm VIP chưa.\nChi tiết: <code>${escapeHtml(reason)}</code>`,
+          text: `⚠️ <b>Không tạo được link mời VIP</b> cho user <code>${targetUserId}</code>.\nVui lòng kiểm tra bot đã là Admin có quyền <b>Invite Users</b> ở nhóm VIP chưa.\nChi tiết: <code>${escapeHtml(reason)}</code>`,
           parse_mode: "HTML",
         });
       } catch (notifyErr) {
@@ -405,7 +482,7 @@ async function handleAdminDecision(
     try {
       await tg.sendMessage({
         chat_id: targetUserId,
-        text: buildApprovalDmText(tier, inviteLink),
+        text: buildApprovalDmText(inviteLink),
         parse_mode: "HTML",
         link_preview_options: { is_disabled: true },
       });
@@ -431,11 +508,11 @@ async function handleAdminDecision(
 
       const groupNotice = isBlocked
         ? revoked
-          ? `⚠️ User <code>${targetUserId}</code> đã chặn bot (HTTP 403) nên không gửi được link mời VIP ${tier}. Bot đã thu hồi link mời để chống rò rỉ.`
-          : `⚠️ User <code>${targetUserId}</code> đã chặn bot (HTTP 403) nên không gửi được link mời VIP ${tier}. <b>Thu hồi link mời tự động thất bại</b> — Admin vui lòng vào nhóm VIP thu hồi link thủ công.`
+          ? `⚠️ User <code>${targetUserId}</code> đã chặn bot (HTTP 403) nên không gửi được link mời VIP. Bot đã thu hồi link mời để chống rò rỉ.`
+          : `⚠️ User <code>${targetUserId}</code> đã chặn bot (HTTP 403) nên không gửi được link mời VIP. <b>Thu hồi link mời tự động thất bại</b> — Admin vui lòng vào nhóm VIP thu hồi link thủ công.`
         : revoked
-          ? `⚠️ Gửi DM link mời VIP ${tier} cho user <code>${targetUserId}</code> thất bại. Bot đã thu hồi link mời.`
-          : `⚠️ Gửi DM link mời VIP ${tier} cho user <code>${targetUserId}</code> thất bại và <b>thu hồi link mời tự động thất bại</b> — Admin vui lòng vào nhóm VIP thu hồi link thủ công.`;
+          ? `⚠️ Gửi DM link mời VIP cho user <code>${targetUserId}</code> thất bại. Bot đã thu hồi link mời.`
+          : `⚠️ Gửi DM link mời VIP cho user <code>${targetUserId}</code> thất bại và <b>thu hồi link mời tự động thất bại</b> — Admin vui lòng vào nhóm VIP thu hồi link thủ công.`;
       try {
         await tg.sendMessage({
           chat_id: reviewChatId,
@@ -518,7 +595,7 @@ async function handleAdminDecision(
 
   let dmOutcome: "ok" | "blocked" | "failed" = "ok";
   try {
-    const rejectionDm = buildRejectionDm(tier, env);
+    const rejectionDm = buildRejectionDm(env);
     await tg.sendMessage({
       chat_id: targetUserId,
       text: rejectionDm.text,
@@ -626,7 +703,7 @@ export async function handleRequest(
     const botId = parseBotIdFromToken(botToken);
 
     if (update.message) {
-      await handlePrivateMessage(update.message, env, tg, botId, logSafe);
+      await handleIncomingMessage(update.message, env, tg, botId, logSafe);
     } else if (update.callback_query) {
       await handleCallbackQuery(update.callback_query, env, tg, now, logSafe);
     }

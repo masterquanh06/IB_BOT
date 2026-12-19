@@ -8,6 +8,12 @@ BOT_TOKEN=123456789:REPLACE_WITH_BOTFATHER_TOKEN
 # Fail-closed: webhook returns 401 if missing or mismatched.
 WEBHOOK_SECRET=replace-with-long-random-webhook-secret
 
+# [REQUIRED - Non-secret Var] Bot username without @ (used to build https://t.me/<BOT_USERNAME>?start=vip)
+BOT_USERNAME=YourFunnelBot
+
+# [REQUIRED - Secret/Var] Telegram chat ID of the Community channel/group for /post_community & group noise cleanup
+COMMUNITY_CHAT_ID=-1001111111111
+
 # [REQUIRED - Secret/Var] Telegram chat ID of the Admin Review Group (e.g. -1001234567890)
 ADMIN_REVIEW_CHAT_ID=-1001234567890
 
@@ -15,22 +21,19 @@ ADMIN_REVIEW_CHAT_ID=-1001234567890
 # Fail-closed 100%: if missing, empty, or contains no valid numeric IDs, ALL approval callbacks are denied.
 ADMIN_USER_IDS=111111111,222222222
 
-# [REQUIRED for 3A - Secret/Var] Chat ID of VIP Signal + Backcom group (bot must have Admin "Invite Users")
-VIP_SIGNAL_GROUP_ID=-1002222222222
-
-# [REQUIRED for 3B - Secret/Var] Chat ID of VIP Auto Bot group (bot must have Admin "Invite Users")
-VIP_BOT_GROUP_ID=-1003333333333
+# [REQUIRED - Secret/Var] Chat ID of VIP All-in-One group (bot must have Admin "Invite Users")
+VIP_GROUP_ID=-1002222222222
 
 # [REQUIRED - Non-secret Var] Community group URL shown on main menu
 COMMUNITY_GROUP_URL=https://t.me/your_community_group
 
-# [REQUIRED - Non-secret Var] GTC IB referral code shown in 3A/3B screens and proof prompts
+# [REQUIRED - Non-secret Var] GTC IB referral code shown in VIP screen and proof prompt
 GTC_REF_CODE=YOUR_GTC_IB_CODE
 
 # [REQUIRED - Non-secret Var] GTC registration link with your IB referral code
 GTC_REF_URL=https://example.com/register-gtc-ib
 
-# [REQUIRED - Non-secret Var] Live PnL track record URL (first button on 3B screen)
+# [REQUIRED - Non-secret Var] Live PnL track record URL (first button on VIP screen)
 LIVE_TRACK_RECORD_URL=https://example.com/live-track-record
 
 # [REQUIRED - Non-secret Var] TikTok recap & tutorial URL shown on main menu
@@ -38,6 +41,3 @@ TIKTOK_URL=https://www.tiktok.com/@your_channel
 
 # [REQUIRED - Non-secret Var] Admin direct contact URL (e.g. https://t.me/your_admin)
 ADMIN_CONTACT_URL=https://t.me/your_admin_username
-
-# [REQUIRED - Non-secret Var] Monthly subscription pricing note for 3B VIP Bot
-VIP_BOT_PRICE_NOTE=50 USD / tháng (hoặc theo gói ưu đãi hiện hành)

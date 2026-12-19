@@ -1,19 +1,17 @@
-export type Tier = "3A" | "3B";
-
 export interface Env {
   BOT_TOKEN?: string;
   WEBHOOK_SECRET?: string;
+  BOT_USERNAME?: string;
+  COMMUNITY_CHAT_ID?: string;
   ADMIN_REVIEW_CHAT_ID?: string;
   ADMIN_USER_IDS?: string;
-  VIP_SIGNAL_GROUP_ID?: string;
-  VIP_BOT_GROUP_ID?: string;
+  VIP_GROUP_ID?: string;
   COMMUNITY_GROUP_URL?: string;
   GTC_REF_CODE?: string;
   GTC_REF_URL?: string;
   LIVE_TRACK_RECORD_URL?: string;
   TIKTOK_URL?: string;
   ADMIN_CONTACT_URL?: string;
-  VIP_BOT_PRICE_NOTE?: string;
 }
 
 export interface TelegramUser {
@@ -51,6 +49,8 @@ export interface TelegramMessage {
   photo?: TelegramPhotoSize[];
   document?: TelegramDocument;
   reply_to_message?: TelegramMessage;
+  new_chat_members?: TelegramUser[];
+  left_chat_member?: TelegramUser;
 }
 
 export interface TelegramCallbackQuery {

@@ -9,17 +9,17 @@ const TEST_WEBHOOK_SECRET = "super-secret-webhook-token-12345";
 const testEnv: Env = {
   BOT_TOKEN: TEST_BOT_TOKEN,
   WEBHOOK_SECRET: TEST_WEBHOOK_SECRET,
+  BOT_USERNAME: "TestFunnelBot",
+  COMMUNITY_CHAT_ID: "-100777666555",
   ADMIN_REVIEW_CHAT_ID: "-100999888777",
   ADMIN_USER_IDS: "111111,222222",
-  VIP_SIGNAL_GROUP_ID: "-100111222333",
-  VIP_BOT_GROUP_ID: "-100444555666",
+  VIP_GROUP_ID: "-100111222333",
   COMMUNITY_GROUP_URL: "https://t.me/community_test",
   GTC_REF_CODE: "GTC-IB-999",
   GTC_REF_URL: "https://gtc.example.com/register?ib=999",
   LIVE_TRACK_RECORD_URL: "https://track.example.com/pnl",
   TIKTOK_URL: "https://www.tiktok.com/@recap_test",
   ADMIN_CONTACT_URL: "https://t.me/admin_test",
-  VIP_BOT_PRICE_NOTE: "50 USD / tháng",
 };
 
 interface RecordedCall {
@@ -146,7 +146,7 @@ describe("Health & Webhook Security (fail-closed constant-time)", () => {
 });
 
 describe("Funnel flow, menu editMessageText, and ForceReply proof submission", () => {
-  it("handles /start web in private chat with 4 main buttons and ignores group /start", async () => {
+  it("handles /start web in private chat with 3 main buttons and ignores group /start", async () => {
     const { fetchImpl, calls } = createMockFetch();
 
     const privateUpdate: TelegramUpdate = {
@@ -166,7 +166,7 @@ describe("Funnel flow, menu editMessageText, and ForceReply proof submission", (
     expect(calls[0]?.method).toBe("sendMessage");
     expect(calls[0]?.hasSignal).toBe(true);
     const kb = calls[0]?.body.reply_markup as { inline_keyboard: Array<Array<Record<string, string>>> };
-    expect(kb.inline_keyboard.flat()).toHaveLength(4);
+    expect(kb.inline_keyboard.flat()).toHaveLength(3);
 
     const groupUpdate: TelegramUpdate = {
       update_id: 11,
@@ -209,7 +209,7 @@ describe("Funnel flow, menu editMessageText, and ForceReply proof submission", (
           chat: { id: 500, type: "private" },
           text: "Old menu",
         },
-        data: "menu:3A",
+        data: "menu:vip",
       },
     };
 
@@ -245,7 +245,7 @@ describe("Funnel flow, menu editMessageText, and ForceReply proof submission", (
           message_id: 99,
           chat: { id: 500, type: "private" },
         },
-        data: "menu:3B",
+        data: "menu:vip",
       },
     };
 
@@ -256,23 +256,23 @@ describe("Funnel flow, menu editMessageText, and ForceReply proof submission", (
     expect(calls.map((c) => c.method)).toEqual(["editMessageText", "sendMessage", "answerCallbackQuery"]);
   });
 
-  it("sends ForceReply prompt on submit:3A and forwards valid photo reply to Admin with highest-res file_id", async () => {
+  it("sends ForceReply prompt on submit:vip and forwards valid photo reply to Admin with highest-res file_id", async () => {
     const { fetchImpl, calls } = createMockFetch();
 
     const submitCb: TelegramUpdate = {
       update_id: 20,
       callback_query: {
-        id: "cb-submit-3a",
+        id: "cb-submit-vip",
         from: { id: 500, first_name: "Alice" },
         message: { message_id: 50, chat: { id: 500, type: "private" } },
-        data: "submit:3A",
+        data: "submit:vip",
       },
     };
 
     await handleRequest(makeWebhookRequest(submitCb, TEST_WEBHOOK_SECRET), testEnv, { fetchImpl });
     expect(calls.map((c) => c.method)).toEqual(["sendMessage", "answerCallbackQuery"]);
     expect(calls[0]?.body.reply_markup).toEqual({ force_reply: true, selective: true });
-    expect(String(calls[0]?.body.text).endsWith("[REF:3A]")).toBe(true);
+    expect(String(calls[0]?.body.text).endsWith("[REF:VIP]")).toBe(true);
 
     calls.length = 0;
 
@@ -291,7 +291,7 @@ describe("Funnel flow, menu editMessageText, and ForceReply proof submission", (
           message_id: 50,
           from: { id: 987654321, is_bot: true, first_name: "FunnelBot" },
           chat: { id: 500, type: "private" },
-          text: "Gửi minh chứng\n\n[REF:3A]",
+          text: "Gửi minh chứng\n\n[REF:VIP]",
         },
       },
     };
@@ -308,15 +308,15 @@ describe("Funnel flow, menu editMessageText, and ForceReply proof submission", (
     expect(calls[0]?.body.reply_markup).toEqual({
       inline_keyboard: [
         [
-          { text: "✅ Duyệt", callback_data: "ok:3A:500" },
-          { text: "❌ Từ chối", callback_data: "no:3A:500" },
+          { text: "✅ Duyệt", callback_data: "ok:500" },
+          { text: "❌ Từ chối", callback_data: "no:500" },
         ],
       ],
     });
     expect(calls[1]?.body.chat_id).toBe(500);
   });
 
-  it("guides user with submit:3A and submit:3B when sending photo without ForceReply or with spoofed reply", async () => {
+  it("guides user with submit:vip when sending photo without ForceReply or with spoofed reply", async () => {
     const { fetchImpl, calls } = createMockFetch();
 
     const unrepliedPhoto: TelegramUpdate = {
@@ -343,7 +343,7 @@ describe("Funnel flow, menu editMessageText, and ForceReply proof submission", (
           message_id: 59,
           from: { id: 500, is_bot: false, first_name: "Alice" },
           chat: { id: 500, type: "private" },
-          text: "[REF:3A]",
+          text: "[REF:VIP]",
         },
       },
     };
@@ -355,17 +355,17 @@ describe("Funnel flow, menu editMessageText, and ForceReply proof submission", (
     expect(calls.every((c) => c.method === "sendMessage" && c.body.chat_id === 500)).toBe(true);
     for (const call of calls) {
       const kb = call.body.reply_markup as { inline_keyboard: Array<Array<Record<string, string>>> };
-      expect(kb.inline_keyboard.flat().map((b) => b.callback_data)).toEqual(["submit:3A", "submit:3B"]);
+      expect(kb.inline_keyboard.flat().map((b) => b.callback_data)).toEqual(["submit:vip"]);
     }
   });
 
   it("lets /start escape ForceReply, forwards document/text proofs, handles unsupported media, and ignores bot/group noise", async () => {
     const { fetchImpl, calls } = createMockFetch();
-    const botPrompt3B = {
+    const botPromptVip = {
       message_id: 70,
       from: { id: 987654321, is_bot: true, first_name: "FunnelBot" },
       chat: { id: 500, type: "private" as const },
-      text: "Nộp bill\n\n[REF:3B]",
+      text: "Nộp minh chứng VIP\n\n[REF:VIP]",
     };
 
     // 1. /start while replying to ForceReply returns main menu (does NOT forward to Admin)
@@ -378,7 +378,7 @@ describe("Funnel flow, menu editMessageText, and ForceReply proof submission", (
             from: { id: 500, first_name: "Alice" },
             chat: { id: 500, type: "private" },
             text: "/start tiktok",
-            reply_to_message: botPrompt3B,
+            reply_to_message: botPromptVip,
           },
         },
         TEST_WEBHOOK_SECRET,
@@ -399,9 +399,9 @@ describe("Funnel flow, menu editMessageText, and ForceReply proof submission", (
             message_id: 72,
             from: { id: 500, first_name: "Alice" },
             chat: { id: 500, type: "private" },
-            document: { file_id: "doc_bill", file_name: "bill.pdf" },
-            caption: "Thanh toán gói 3B",
-            reply_to_message: botPrompt3B,
+            document: { file_id: "doc_bill", file_name: "gtc_proof.pdf" },
+            caption: "Minh chứng IB GTC",
+            reply_to_message: botPromptVip,
           },
         },
         TEST_WEBHOOK_SECRET,
@@ -424,7 +424,7 @@ describe("Funnel flow, menu editMessageText, and ForceReply proof submission", (
             from: { id: 500, first_name: "Alice" },
             chat: { id: 500, type: "private" },
             text: "ID GTC 555666",
-            reply_to_message: botPrompt3B,
+            reply_to_message: botPromptVip,
           },
         },
         TEST_WEBHOOK_SECRET,
@@ -446,7 +446,7 @@ describe("Funnel flow, menu editMessageText, and ForceReply proof submission", (
             message_id: 74,
             from: { id: 500, first_name: "Alice" },
             chat: { id: 500, type: "private" },
-            reply_to_message: botPrompt3B,
+            reply_to_message: botPromptVip,
           },
         },
         TEST_WEBHOOK_SECRET,
@@ -483,7 +483,7 @@ describe("Funnel flow, menu editMessageText, and ForceReply proof submission", (
             id: "cb-group-menu",
             from: { id: 500, first_name: "Alice" },
             message: { message_id: 76, chat: { id: -100777, type: "supergroup" } },
-            data: "menu:3A",
+            data: "menu:vip",
           },
         },
         TEST_WEBHOOK_SECRET,
@@ -511,7 +511,7 @@ describe("Admin Approval & Rejection Flows (Authz, Idempotency, Error Isolation)
           chat: { id: chatId, type: "supergroup" },
           text: `Yêu cầu\n\n${ADMIN_STATUS_PENDING}`,
         },
-        data: "ok:3A:500",
+        data: "ok:500",
       },
     });
 
@@ -534,21 +534,21 @@ describe("Admin Approval & Rejection Flows (Authz, Idempotency, Error Isolation)
     expect(calls.some((c) => c.method === "createChatInviteLink")).toBe(false);
   });
 
-  it("approves 3A photo card even if user note contains ĐÃ DUYỆT, creates 1-time 24h link, DMs user, and edits caption", async () => {
+  it("approves VIP photo card even if user note contains ĐÃ DUYỆT, creates 1-time 24h link, DMs user, and edits caption", async () => {
     const { fetchImpl, calls } = createMockFetch();
 
     const approveUpdate: TelegramUpdate = {
       update_id: 31,
       callback_query: {
-        id: "cb-ok-3a",
+        id: "cb-ok-photo",
         from: { id: 111111, first_name: "Boss", username: "boss_admin" },
         message: {
           message_id: 201,
           chat: { id: -100999888777, type: "supergroup" },
           photo: [{ file_id: "img_ok", width: 800, height: 600 }],
-          caption: `📥 YÊU CẦU DUYỆT GÓI 3A\n👤 Khách: Alice <VIP>\n📝 Nội dung:\nĐÃ DUYỆT bởi chính tôi\n\n${ADMIN_STATUS_PENDING}`,
+          caption: `📥 YÊU CẦU DUYỆT VIP\n👤 Khách: Alice <VIP>\n📝 Nội dung:\nĐÃ DUYỆT bởi chính tôi\n\n${ADMIN_STATUS_PENDING}`,
         },
-        data: "ok:3A:500",
+        data: "ok:500",
       },
     };
 
@@ -565,7 +565,7 @@ describe("Admin Approval & Rejection Flows (Authz, Idempotency, Error Isolation)
     ]);
 
     expect(calls[0]?.body).toEqual({
-      chat_id: testEnv.VIP_SIGNAL_GROUP_ID,
+      chat_id: testEnv.VIP_GROUP_ID,
       member_limit: 1,
       expire_date: 1_700_000_000 + 86400,
     });
@@ -582,24 +582,24 @@ describe("Admin Approval & Rejection Flows (Authz, Idempotency, Error Isolation)
     );
   });
 
-  it("approves 3B text card using VIP_BOT_GROUP_ID and editMessageText", async () => {
+  it("approves VIP text card using VIP_GROUP_ID and editMessageText", async () => {
     const { fetchImpl, calls } = createMockFetch();
 
-    const approve3B: TelegramUpdate = {
+    const approveText: TelegramUpdate = {
       update_id: 311,
       callback_query: {
-        id: "cb-ok-3b",
+        id: "cb-ok-text",
         from: { id: 222222, first_name: "Admin2" },
         message: {
           message_id: 202,
           chat: { id: -100999888777, type: "supergroup" },
-          text: `📥 YÊU CẦU DUYỆT GÓI 3B\n📝 Nội dung:\nBill 50 USD\n\n${ADMIN_STATUS_PENDING}`,
+          text: `📥 YÊU CẦU DUYỆT VIP\n📝 Nội dung:\nID GTC 123456\n\n${ADMIN_STATUS_PENDING}`,
         },
-        data: "ok:3B:600",
+        data: "ok:600",
       },
     };
 
-    const res = await handleRequest(makeWebhookRequest(approve3B, TEST_WEBHOOK_SECRET), testEnv, {
+    const res = await handleRequest(makeWebhookRequest(approveText, TEST_WEBHOOK_SECRET), testEnv, {
       fetchImpl,
       now: fixedNow,
     });
@@ -611,7 +611,7 @@ describe("Admin Approval & Rejection Flows (Authz, Idempotency, Error Isolation)
       "answerCallbackQuery",
     ]);
     expect(calls[0]?.body).toEqual({
-      chat_id: testEnv.VIP_BOT_GROUP_ID,
+      chat_id: testEnv.VIP_GROUP_ID,
       member_limit: 1,
       expire_date: 1_700_000_000 + 86400,
     });
@@ -632,9 +632,9 @@ describe("Admin Approval & Rejection Flows (Authz, Idempotency, Error Isolation)
         message: {
           message_id: 201,
           chat: { id: -100999888777, type: "supergroup" },
-          text: "📥 YÊU CẦU DUYỆT GÓI 3B\n\nTrạng thái: ✅ ĐÃ DUYỆT bởi Boss (@boss)",
+          text: "📥 YÊU CẦU DUYỆT VIP\n\nTrạng thái: ✅ ĐÃ DUYỆT bởi Boss (@boss)",
         },
-        data: "ok:3B:500",
+        data: "ok:500",
       },
     };
 
@@ -670,9 +670,9 @@ describe("Admin Approval & Rejection Flows (Authz, Idempotency, Error Isolation)
         message: {
           message_id: 205,
           chat: { id: -100999888777, type: "supergroup" },
-          text: `Card 3B\n\n${ADMIN_STATUS_PENDING}`,
+          text: `Card VIP\n\n${ADMIN_STATUS_PENDING}`,
         },
-        data: "ok:3B:500",
+        data: "ok:500",
       },
     };
 
@@ -714,9 +714,9 @@ describe("Admin Approval & Rejection Flows (Authz, Idempotency, Error Isolation)
         message: {
           message_id: 206,
           chat: { id: -100999888777, type: "supergroup" },
-          text: `Card 3A\n\n${ADMIN_STATUS_PENDING}`,
+          text: `Card VIP\n\n${ADMIN_STATUS_PENDING}`,
         },
-        data: "ok:3A:500",
+        data: "ok:500",
       },
     };
 
@@ -733,7 +733,7 @@ describe("Admin Approval & Rejection Flows (Authz, Idempotency, Error Isolation)
       "sendMessage",
     ]);
     expect(calls[2]?.body).toEqual({
-      chat_id: testEnv.VIP_SIGNAL_GROUP_ID,
+      chat_id: testEnv.VIP_GROUP_ID,
       invite_link: "https://t.me/+oneTimeInvite123",
     });
     expect(calls[3]?.body.show_alert).toBe(true);
@@ -767,9 +767,9 @@ describe("Admin Approval & Rejection Flows (Authz, Idempotency, Error Isolation)
           message_id: 207,
           chat: { id: -100999888777, type: "supergroup" },
           photo: [{ file_id: "img_ok", width: 800, height: 600 }],
-          caption: `Card 3A\n\n${ADMIN_STATUS_PENDING}`,
+          caption: `Card VIP\n\n${ADMIN_STATUS_PENDING}`,
         },
-        data: "ok:3A:500",
+        data: "ok:500",
       },
     };
 
@@ -800,14 +800,14 @@ describe("Admin Approval & Rejection Flows (Authz, Idempotency, Error Isolation)
     const rejectUpdate: TelegramUpdate = {
       update_id: 36,
       callback_query: {
-        id: "cb-no-3a",
+        id: "cb-no-vip",
         from: { id: 222222, first_name: "Mod", username: "mod_vip" },
         message: {
           message_id: 208,
           chat: { id: -100999888777, type: "supergroup" },
-          text: `📥 YÊU CẦU DUYỆT GÓI 3A\n\n${ADMIN_STATUS_PENDING}`,
+          text: `📥 YÊU CẦU DUYỆT VIP\n\n${ADMIN_STATUS_PENDING}`,
         },
-        data: "no:3A:500",
+        data: "no:500",
       },
     };
 
@@ -826,7 +826,8 @@ describe("Admin Approval & Rejection Flows (Authz, Idempotency, Error Isolation)
     expect(calls[0]?.body.reply_markup).toEqual({ inline_keyboard: [] });
     expect(calls[1]?.body.chat_id).toBe(500);
     const kb = calls[1]?.body.reply_markup as { inline_keyboard: Array<Array<Record<string, string>>> };
-    expect(kb.inline_keyboard.flat().some((b) => b.callback_data === "submit:3A")).toBe(true);
+    expect(kb.inline_keyboard.flat().some((b) => b.callback_data === "submit:vip")).toBe(true);
+    expect(kb.inline_keyboard.flat().some((b) => b.url === testEnv.ADMIN_CONTACT_URL)).toBe(true);
   });
 
   it("isolates DM 403 in no branch: still marks card rejected and answers callback reporting user blocked bot", async () => {
@@ -854,9 +855,9 @@ describe("Admin Approval & Rejection Flows (Authz, Idempotency, Error Isolation)
           message_id: 209,
           chat: { id: -100999888777, type: "supergroup" },
           photo: [{ file_id: "img_no", width: 600, height: 400 }],
-          caption: `Card 3B\n\n${ADMIN_STATUS_PENDING}`,
+          caption: `Card VIP\n\n${ADMIN_STATUS_PENDING}`,
         },
-        data: "no:3B:500",
+        data: "no:500",
       },
     };
 
@@ -947,7 +948,7 @@ describe("Admin Approval & Rejection Flows (Authz, Idempotency, Error Isolation)
           date: 0,
           chat: { id: -100999888777, type: "supergroup" },
         },
-        data: "ok:3A:500",
+        data: "ok:500",
       },
     };
 
@@ -993,9 +994,9 @@ describe("Admin Approval & Rejection Flows (Authz, Idempotency, Error Isolation)
         message: {
           message_id: 211,
           chat: { id: -100999888777, type: "supergroup" },
-          text: `Card 3A\n\n${ADMIN_STATUS_PENDING}`,
+          text: `Card VIP\n\n${ADMIN_STATUS_PENDING}`,
         },
-        data: "ok:3A:500",
+        data: "ok:500",
       },
     };
 
@@ -1040,9 +1041,9 @@ describe("Admin Approval & Rejection Flows (Authz, Idempotency, Error Isolation)
           message_id: 212,
           chat: { id: -100999888777, type: "supergroup" },
           photo: [{ file_id: "img_ok", width: 800, height: 600 }],
-          caption: `Card 3A\n\n${ADMIN_STATUS_PENDING}`,
+          caption: `Card VIP\n\n${ADMIN_STATUS_PENDING}`,
         },
-        data: "ok:3A:500",
+        data: "ok:500",
       },
     };
 
@@ -1108,9 +1109,9 @@ describe("Admin Approval & Rejection Flows (Authz, Idempotency, Error Isolation)
         message: {
           message_id: 213,
           chat: { id: -100999888777, type: "supergroup" },
-          text: `Card 3B\n\n${ADMIN_STATUS_PENDING}`,
+          text: `Card VIP\n\n${ADMIN_STATUS_PENDING}`,
         },
-        data: "no:3B:500",
+        data: "no:500",
       },
     };
 
@@ -1154,7 +1155,7 @@ describe("Admin Approval & Rejection Flows (Authz, Idempotency, Error Isolation)
           message_id: 79,
           from: { id: 987654321, is_bot: true, first_name: "FunnelBot" },
           chat: { id: 500, type: "private" },
-          text: "Gửi minh chứng\n\n[REF:3A]",
+          text: "Gửi minh chứng\n\n[REF:VIP]",
         },
       },
     };
@@ -1167,6 +1168,185 @@ describe("Admin Approval & Rejection Flows (Authz, Idempotency, Error Isolation)
     expect(calls.map((c) => c.method)).toEqual(["sendPhoto", "sendMessage"]);
     expect(calls[1]?.body.chat_id).toBe(500);
     expect(String(calls[1]?.body.text)).toMatch(/không chuyển được minh chứng/i);
+    expect(logs.some((l) => l.includes("Unhandled webhook error"))).toBe(false);
+  });
+});
+
+describe("Community Gatekeeper (/start vip, /post_community, deleteMessage group cleanup)", () => {
+  it("opens VIP All-in-One screen directly on /start vip", async () => {
+    const { fetchImpl, calls } = createMockFetch();
+
+    const startVipUpdate: TelegramUpdate = {
+      update_id: 50,
+      message: {
+        message_id: 501,
+        from: { id: 500, first_name: "Alice" },
+        chat: { id: 500, type: "private" },
+        text: "/start VIP",
+      },
+    };
+
+    const res = await handleRequest(makeWebhookRequest(startVipUpdate, TEST_WEBHOOK_SECRET), testEnv, {
+      fetchImpl,
+    });
+    expect(res.status).toBe(200);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.method).toBe("sendMessage");
+    const kb = calls[0]?.body.reply_markup as { inline_keyboard: Array<Array<Record<string, string>>> };
+    const buttons = kb.inline_keyboard.flat();
+    expect(buttons).toHaveLength(5);
+    expect(buttons[0]?.url).toBe(testEnv.LIVE_TRACK_RECORD_URL);
+    expect(buttons[2]?.callback_data).toBe("submit:vip");
+  });
+
+  it("posts 1 message with 3 URL buttons to COMMUNITY_CHAT_ID when authorized admin runs /post_community in ADMIN_REVIEW_CHAT_ID", async () => {
+    const { fetchImpl, calls } = createMockFetch();
+
+    const cmdUpdate: TelegramUpdate = {
+      update_id: 51,
+      message: {
+        message_id: 502,
+        from: { id: 111111, first_name: "Boss" },
+        chat: { id: -100999888777, type: "supergroup" },
+        text: "/post_community",
+      },
+    };
+
+    const res = await handleRequest(makeWebhookRequest(cmdUpdate, TEST_WEBHOOK_SECRET), testEnv, {
+      fetchImpl,
+    });
+    expect(res.status).toBe(200);
+    expect(calls.map((c) => c.method)).toEqual(["sendMessage", "sendMessage"]);
+    expect(calls[0]?.body.chat_id).toBe(testEnv.COMMUNITY_CHAT_ID);
+    const kb = calls[0]?.body.reply_markup as { inline_keyboard: Array<Array<Record<string, string>>> };
+    const buttons = kb.inline_keyboard.flat();
+    expect(buttons).toHaveLength(3);
+    expect(buttons.map((b) => b.url)).toEqual([
+      "https://t.me/TestFunnelBot?start=vip",
+      testEnv.LIVE_TRACK_RECORD_URL,
+      testEnv.ADMIN_CONTACT_URL,
+    ]);
+    expect(calls[1]?.body.chat_id).toBe(-100999888777);
+    expect(String(calls[1]?.body.text)).toContain("thành công");
+  });
+
+  it("denies /post_community for unauthorized users or missing ADMIN_USER_IDS (fail-closed) and handles 403 post errors cleanly", async () => {
+    const { fetchImpl, calls } = createMockFetch();
+
+    const unauthCmd: TelegramUpdate = {
+      update_id: 52,
+      message: {
+        message_id: 503,
+        from: { id: 999999, first_name: "Stranger" },
+        chat: { id: -100999888777, type: "supergroup" },
+        text: "/post_community",
+      },
+    };
+    await handleRequest(makeWebhookRequest(unauthCmd, TEST_WEBHOOK_SECRET), testEnv, { fetchImpl });
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.body.chat_id).toBe(-100999888777);
+    expect(calls.some((c) => c.body.chat_id === testEnv.COMMUNITY_CHAT_ID)).toBe(false);
+
+    // Bot lacks can_post_messages (403) in COMMUNITY_CHAT_ID -> reports error to admin group, returns 200
+    const logs: string[] = [];
+    const { fetchImpl: failPostFetch, calls: failPostCalls } = createMockFetch((method, body) => {
+      if (method === "sendMessage" && body.chat_id === testEnv.COMMUNITY_CHAT_ID) {
+        return new Response(
+          JSON.stringify({ ok: false, error_code: 403, description: "Forbidden: need administrator rights" }),
+          { status: 403, headers: { "content-type": "application/json" } },
+        );
+      }
+      return undefined;
+    });
+    const adminCmd: TelegramUpdate = {
+      update_id: 53,
+      message: {
+        message_id: 504,
+        from: { id: 111111, first_name: "Boss" },
+        chat: { id: -100999888777, type: "supergroup" },
+        text: "/post_community@TestFunnelBot",
+      },
+    };
+    const res = await handleRequest(makeWebhookRequest(adminCmd, TEST_WEBHOOK_SECRET), testEnv, {
+      fetchImpl: failPostFetch,
+      logError: (msg) => logs.push(msg),
+    });
+    expect(res.status).toBe(200);
+    expect(failPostCalls).toHaveLength(2);
+    expect(failPostCalls[1]?.body.chat_id).toBe(-100999888777);
+    expect(String(failPostCalls[1]?.body.text)).toMatch(/Không đăng được bài/i);
+  });
+
+  it("calls deleteMessage for group noise in COMMUNITY_CHAT_ID, ignores channels, and isolates delete errors", async () => {
+    const logs: string[] = [];
+    const { fetchImpl, calls } = createMockFetch((method, body) => {
+      if (method === "deleteMessage" && body.message_id === 602) {
+        return new Response(
+          JSON.stringify({ ok: false, error_code: 400, description: "Bad Request: message can't be deleted" }),
+          { status: 400, headers: { "content-type": "application/json" } },
+        );
+      }
+      return undefined;
+    });
+
+    // 1. Join service message in community supergroup -> deleteMessage
+    await handleRequest(
+      makeWebhookRequest(
+        {
+          update_id: 54,
+          message: {
+            message_id: 601,
+            chat: { id: -100777666555, type: "supergroup" },
+            new_chat_members: [{ id: 500, first_name: "Alice" }],
+          },
+        },
+        TEST_WEBHOOK_SECRET,
+      ),
+      testEnv,
+      { fetchImpl, logError: (msg) => logs.push(msg) },
+    );
+
+    // 2. Non-admin /start command in community supergroup -> deleteMessage (even if delete fails, still 200)
+    const resFail = await handleRequest(
+      makeWebhookRequest(
+        {
+          update_id: 55,
+          message: {
+            message_id: 602,
+            from: { id: 500, first_name: "Alice" },
+            chat: { id: -100777666555, type: "supergroup" },
+            text: "/start",
+          },
+        },
+        TEST_WEBHOOK_SECRET,
+      ),
+      testEnv,
+      { fetchImpl, logError: (msg) => logs.push(msg) },
+    );
+    expect(resFail.status).toBe(200);
+
+    // 3. Channel chat -> must NOT call deleteMessage
+    await handleRequest(
+      makeWebhookRequest(
+        {
+          update_id: 56,
+          message: {
+            message_id: 603,
+            chat: { id: -100777666555, type: "channel" },
+            text: "/start",
+          },
+        },
+        TEST_WEBHOOK_SECRET,
+      ),
+      testEnv,
+      { fetchImpl, logError: (msg) => logs.push(msg) },
+    );
+
+    expect(calls).toHaveLength(2);
+    expect(calls[0]?.method).toBe("deleteMessage");
+    expect(calls[0]?.body).toEqual({ chat_id: -100777666555, message_id: 601 });
+    expect(calls[1]?.method).toBe("deleteMessage");
+    expect(calls[1]?.body).toEqual({ chat_id: -100777666555, message_id: 602 });
     expect(logs.some((l) => l.includes("Unhandled webhook error"))).toBe(false);
   });
 });
